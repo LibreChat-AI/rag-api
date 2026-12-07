@@ -10,6 +10,10 @@ the official ``voyageai`` SDK). Differences from the bare LangChain class:
   accepts instead of waiting for the API to answer with a 400.
 * ``truncation`` is off: an input longer than the model context is an error,
   not a silently clipped vector.
+* Both SDK clients register this project as a wrapper
+  (``X-Voyage-Wrapper: librechat-rag-api/<version>``); the SDK itself sends
+  ``User-Agent: voyageai-python/<version>`` and ``X-Voyage-Model`` on every
+  request.
 * ``embed_documents`` must return exactly one vector per text. The
   ``voyage-context-*`` models run with auto-chunking, so the API may split a
   long input into several chunks; the vector store pairs vectors with texts by
@@ -19,6 +23,15 @@ the official ``voyageai`` SDK). Differences from the bare LangChain class:
 from typing import List, Mapping, Optional, Tuple
 
 from langchain_voyageai import VoyageAIEmbeddings
+from pydantic import model_validator
+from typing_extensions import Self
+
+# Reported to Voyage in the X-Voyage-Wrapper header ("<name>/<version>") so the
+# traffic can be attributed to this project. The project has no runtime version
+# source (releases are git tags only), so keep RAG_API_VERSION in step with the
+# latest release tag.
+RAG_API_NAME = "librechat-rag-api"
+RAG_API_VERSION = "0.9.1"
 
 # Output dimensions per model (all models default to 1024).
 _MATRYOSHKA_DIMENSIONS: Tuple[int, ...] = (256, 512, 1024, 2048)
@@ -57,6 +70,13 @@ def _check_one_vector_per_text(
 
 class VoyageEmbeddings(VoyageAIEmbeddings):
     """``VoyageAIEmbeddings`` that rejects a vector/text count mismatch."""
+
+    @model_validator(mode="after")
+    def register_wrapper(self) -> Self:
+        # Runs after the parent's validator, which creates the two clients.
+        self._client.append_client_metadata(RAG_API_NAME, RAG_API_VERSION)
+        self._aclient.append_client_metadata(RAG_API_NAME, RAG_API_VERSION)
+        return self
 
     def embed_documents(self, texts: List[str]) -> List[List[float]]:
         vectors = super().embed_documents(texts)

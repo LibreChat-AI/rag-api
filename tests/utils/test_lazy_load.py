@@ -454,6 +454,7 @@ def _measure_load(loader_factory):
     gc.collect()
     if tracemalloc.is_tracing():
         tracemalloc.stop()
+    gc.disable()
     tracemalloc.start()
 
     loader = loader_factory()
@@ -461,6 +462,7 @@ def _measure_load(loader_factory):
 
     _, peak = tracemalloc.get_traced_memory()
     tracemalloc.stop()
+    gc.enable()
     gc.collect()
     return docs, peak
 
@@ -473,6 +475,7 @@ def _measure_lazy_load_streaming(loader_factory):
     gc.collect()
     if tracemalloc.is_tracing():
         tracemalloc.stop()
+    gc.disable()
     tracemalloc.start()
 
     loader = loader_factory()
@@ -482,6 +485,7 @@ def _measure_lazy_load_streaming(loader_factory):
 
     _, peak = tracemalloc.get_traced_memory()
     tracemalloc.stop()
+    gc.enable()
     gc.collect()
     return texts, peak
 

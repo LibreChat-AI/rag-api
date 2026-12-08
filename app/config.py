@@ -9,6 +9,7 @@ from datetime import datetime
 from dotenv import find_dotenv, load_dotenv
 from starlette.middleware.base import BaseHTTPMiddleware
 
+from app.services.embeddings import AsymmetricEmbeddings, describe_document_embedding
 from app.services.vector_store.factory import get_vector_store
 
 load_dotenv(find_dotenv())
@@ -367,8 +368,6 @@ def build_embeddings(
     if not (asymmetric or document_prefix or query_prefix):
         return init_embeddings(provider, model, dimensions=dimensions)
 
-    from app.services.embeddings import AsymmetricEmbeddings
-
     if asymmetric:
         document_embeddings = init_embeddings(
             provider,
@@ -474,6 +473,13 @@ embeddings = build_embeddings(
     input_type_query=EMBEDDINGS_INPUT_TYPE_QUERY,
     document_prefix=EMBEDDINGS_DOCUMENT_PREFIX,
     query_prefix=EMBEDDINGS_QUERY_PREFIX,
+)
+
+DOCUMENT_EMBEDDING = describe_document_embedding(
+    asymmetric=EMBEDDINGS_ASYMMETRIC,
+    field=EMBEDDINGS_INPUT_TYPE_FIELD,
+    value=EMBEDDINGS_INPUT_TYPE_DOCUMENT,
+    prefix=EMBEDDINGS_DOCUMENT_PREFIX,
 )
 
 logger.info(f"Initialized embeddings of type: {type(embeddings)}")

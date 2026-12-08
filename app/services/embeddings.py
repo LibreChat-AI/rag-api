@@ -1,4 +1,4 @@
-from typing import List
+from typing import Any, Dict, List
 
 from langchain_core.embeddings import Embeddings
 
@@ -40,3 +40,19 @@ class AsymmetricEmbeddings(Embeddings):
 
     async def aembed_query(self, text: str) -> List[float]:
         return await self.query_embeddings.aembed_query(self.query_prefix + text)
+
+
+def describe_document_embedding(
+    asymmetric: bool, field: str, value: str, prefix: str
+) -> Dict[str, Any]:
+    """The settings that shape stored vectors, as recorded on the collection.
+
+    Empty means symmetric, which is also how collections that predate the record
+    are read. Query-side settings are left out: they never change what is stored.
+    """
+    settings: Dict[str, Any] = {}
+    if asymmetric:
+        settings["input_type"] = {field: value}
+    if prefix:
+        settings["prefix"] = prefix
+    return settings

@@ -10,6 +10,7 @@ from concurrent.futures import ThreadPoolExecutor
 from starlette.responses import JSONResponse
 
 from app.config import (
+    DOCUMENT_EMBEDDING,
     VectorDBType,
     debug_mode,
     RAG_HOST,
@@ -26,6 +27,7 @@ from app.middleware import security_middleware
 from app.routes import document_routes, pgvector_routes
 from app.services.database import PSQLDatabase, ensure_vector_indexes
 from app.services.vector_store.factory import close_vector_store_connections
+from app.utils.async_utils import run_in_executor
 
 
 @asynccontextmanager
@@ -45,6 +47,17 @@ async def lifespan(app: FastAPI):
     if VECTOR_DB_TYPE == VectorDBType.PGVECTOR:
         await PSQLDatabase.get_pool()  # Initialize the pool
         await ensure_vector_indexes()
+        await run_in_executor(
+            app.state.thread_pool,
+            vector_store.ensure_document_embedding,
+            DOCUMENT_EMBEDDING,
+        )
+    elif DOCUMENT_EMBEDDING:
+        logger.warning(
+            "Document-side embedding settings are not checked against existing data "
+            "on %s. Files uploaded before they were set must be uploaded again.",
+            VECTOR_DB_TYPE.value,
+        )
 
     yield
 

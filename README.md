@@ -272,7 +272,26 @@ EMBEDDINGS_QUERY_PREFIX="search_query: "
 
 Check your model's card for the exact prefixes — E5 wants `"passage: "` / `"query: "`, and using the wrong strings is worse than using none. The two mechanisms can be combined if a model needs both.
 
-> **Existing documents must be re-embedded.** Vectors stored before you enable asymmetry were embedded without an `input_type` or prefix. Querying them with the query-side setting compares vectors from two different input modes and degrades results. Re-upload your files after changing any of these settings.
+`google_genai`, `vertexai` and Cohere models on `bedrock` already embed documents and queries differently. Prefixes are still applied there if you set them, with a startup warning, because some models expect the instruction in the text.
+
+#### Changing settings on an existing collection
+
+`EMBEDDINGS_ASYMMETRIC`, `EMBEDDINGS_DOCUMENT_PREFIX`, and (with the flag on) `EMBEDDINGS_INPUT_TYPE_FIELD` and `EMBEDDINGS_INPUT_TYPE_DOCUMENT` change the vectors that get stored. Mixing vectors created with different values raises no error; search results just get worse. With `pgvector`, these settings are therefore recorded on the collection, and the API **refuses to start** if they differ from what its documents were embedded with. Collections created before this feature count as having none. An empty collection accepts any settings, and query-side settings can be changed at any time.
+
+If startup is refused, either:
+
+- restore the previous settings, or
+- set `COLLECTION_NAME` to a new name and upload your files again. The old collection is left untouched.
+
+If you are certain the stored vectors already match the new settings, for example because a proxy was adding the prefix, record that once and restart. This example is for `EMBEDDINGS_ASYMMETRIC=true` with the default values; for a prefix, use `{"prefix": "passage: "}` as the inner object. It replaces the collection's `cmetadata`, which this API does not otherwise use.
+
+```sql
+UPDATE langchain_pg_collection
+SET cmetadata = '{"rag_document_embedding": {"input_type": {"input_type": "passage"}}}'
+WHERE name = 'testcollection';  -- your COLLECTION_NAME
+```
+
+The check runs at startup only. During a rolling deploy, stop uploads until the old replicas are gone, since they still embed with the old settings. With `atlas-mongo` nothing is recorded or checked; a warning is logged instead.
 
 ### Embedding Batch Processing
 

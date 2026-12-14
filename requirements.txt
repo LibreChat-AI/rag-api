@@ -41,3 +41,7 @@ pydantic>=2.10.6,<3
 chardet==5.2.0
 tenacity>=9.0.0
 msoffcrypto-tool>=6.0.0,<7
+# Floors for transitive deps: earlier releases pull in orjson, which has unpatched
+# memory-corruption CVEs (CVE-2026-111182/111186/111189/120506); these use meteorjson.
+langsmith>=0.16.11
+langgraph-sdk>=0.4.16

@@ -204,6 +204,12 @@ The following environment variables are required to run the application:
     - google_genai: "gemini-embedding-001"
 - `EMBEDDINGS_CHUNK_SIZE`: (Optional) The chunk size used by the OpenAI and Azure embeddings clients to limit the number of inputs per request. Default value is `200`.
 - `EMBEDDINGS_DIMENSIONS`: (Optional) Output vector size to request from the embedding model. Only honored by the `openai` and `azure` providers, and only supported by `text-embedding-3-*` models. Leave unset to use the model's native dimensionality (1536 for `text-embedding-3-small`, 3072 for `text-embedding-3-large`). Setting a smaller value (e.g. `512`, `1024`) trades some retrieval quality for lower storage cost and faster similarity search. Note: do not change this on an existing collection — all vectors in a `pgvector` column must share the same dimensionality.
+- `EMBEDDINGS_ASYMMETRIC`: (Optional) Default is "False". Set to "True" for asymmetric embedding models that expect an `input_type` field in the request body to distinguish stored passages from search queries (NVIDIA NIM, Cohere, Voyage AI, Jina...). Only supported by the `openai` and `azure` providers, which are the ones whose clients can inject the field; enabling it on any other provider raises an error at startup. See [Asymmetric Embeddings](#asymmetric-embeddings) below.
+- `EMBEDDINGS_INPUT_TYPE_FIELD`: (Optional) Default is `input_type`. The request body field carrying the value; set to `task` for Jina v3. Only used when `EMBEDDINGS_ASYMMETRIC` is enabled.
+- `EMBEDDINGS_INPUT_TYPE_DOCUMENT`: (Optional) Default is `passage`. The value sent when embedding documents for storage (`/embed`). Only used when `EMBEDDINGS_ASYMMETRIC` is enabled.
+- `EMBEDDINGS_INPUT_TYPE_QUERY`: (Optional) Default is `query`. The value sent when embedding a search query (`/query`). Only used when `EMBEDDINGS_ASYMMETRIC` is enabled.
+- `EMBEDDINGS_DOCUMENT_PREFIX`: (Optional) Unset by default. Text prepended to each chunk before it is embedded for storage, e.g. `"passage: "`. For models that express asymmetry as a prompt prefix rather than a request field (E5, BGE, nomic). Works with every provider and does not require `EMBEDDINGS_ASYMMETRIC`.
+- `EMBEDDINGS_QUERY_PREFIX`: (Optional) Unset by default. Text prepended to a search query before it is embedded, e.g. `"query: "`. Counterpart to `EMBEDDINGS_DOCUMENT_PREFIX`.
 - `RAG_AZURE_OPENAI_API_VERSION`: (Optional) Default is `2023-05-15`. The version of the Azure OpenAI API.
 - `RAG_AZURE_OPENAI_API_KEY`: (Optional) The API key for Azure OpenAI service.
     - Note: `AZURE_OPENAI_API_KEY` will work but `RAG_AZURE_OPENAI_API_KEY` will override it in order to not conflict with LibreChat setting.
@@ -225,6 +231,67 @@ The following environment variables are required to run the application:
 - `RAG_CHECK_EMBEDDING_CTX_LENGTH` (Optional) Default is true, disabling this will send raw input to the embedder, use this for custom embedding models.
 
 Make sure to set these environment variables before running the application. You can set them in a `.env` file or as system environment variables.
+
+### Asymmetric Embeddings
+
+Some embedding models are *asymmetric*: they expect a stored document and a search query to be embedded differently, and retrieval quality drops noticeably if both are embedded the same way. This API already knows which is which — `/embed` stores, `/query` retrieves — so the direction is handled for you once you configure how your model expects to be told.
+
+Models express this in one of two ways, and each has its own configuration.
+
+**1. A request body field** (NVIDIA NIM, Cohere, Voyage AI, Jina). Set `EMBEDDINGS_ASYMMETRIC=true`; the field and its values are configurable because providers disagree on the naming:
+
+| Provider | Field | Document value | Query value |
+|---|---|---|---|
+| NVIDIA NIM (NV-Embed, e5-v5) | `input_type` | `passage` | `query` |
+| Cohere | `input_type` | `search_document` | `search_query` |
+| Voyage AI | `input_type` | `document` | `query` |
+| Jina v3 | `task` | `retrieval.passage` | `retrieval.query` |
+
+The defaults (`input_type` / `passage` / `query`) match NVIDIA NIM, so a NIM deployment needs only:
+
+```bash
+EMBEDDINGS_PROVIDER=openai
+EMBEDDINGS_MODEL=nvidia/nv-embedqa-e5-v5
+RAG_OPENAI_BASEURL=http://nim-embedder:8000/v1
+RAG_CHECK_EMBEDDING_CTX_LENGTH=False
+EMBEDDINGS_ASYMMETRIC=true
+```
+
+`RAG_CHECK_EMBEDDING_CTX_LENGTH=False` is required here: left on, the client tokenizes with tiktoken and sends token arrays, which a non-OpenAI endpoint cannot decode for its own model.
+
+This mechanism only works with the `openai` and `azure` providers — including any OpenAI-compatible endpoint reached through them (NIM, vLLM, Infinity, a LiteLLM proxy). Setting `EMBEDDINGS_ASYMMETRIC=true` on another provider fails at startup rather than silently embedding everything as passages.
+
+**2. A text prefix** (E5, BGE, nomic). These models encode the distinction in the prompt itself, so no request field is involved and no flag is needed. The prefixes work with every provider:
+
+```bash
+EMBEDDINGS_PROVIDER=ollama
+EMBEDDINGS_MODEL=nomic-embed-text
+EMBEDDINGS_DOCUMENT_PREFIX="search_document: "
+EMBEDDINGS_QUERY_PREFIX="search_query: "
+```
+
+Check your model's card for the exact prefixes — E5 wants `"passage: "` / `"query: "`, and using the wrong strings is worse than using none. The two mechanisms can be combined if a model needs both.
+
+`google_genai`, `vertexai` and Cohere models on `bedrock` already embed documents and queries differently. Prefixes are still applied there if you set them, with a startup warning, because some models expect the instruction in the text.
+
+#### Changing settings on an existing collection
+
+`EMBEDDINGS_ASYMMETRIC`, `EMBEDDINGS_DOCUMENT_PREFIX`, and (with the flag on) `EMBEDDINGS_INPUT_TYPE_FIELD` and `EMBEDDINGS_INPUT_TYPE_DOCUMENT` change the vectors that get stored. Mixing vectors created with different values raises no error; search results just get worse. With `pgvector`, these settings are therefore recorded on the collection, and the API **refuses to start** if they differ from what its documents were embedded with. Collections created before this feature count as having none. An empty collection accepts any settings, and query-side settings can be changed at any time.
+
+If startup is refused, either:
+
+- restore the previous settings, or
+- set `COLLECTION_NAME` to a new name and upload your files again. The old collection is left untouched.
+
+If you are certain the stored vectors already match the new settings, for example because a proxy was adding the prefix, record that once and restart. This example is for `EMBEDDINGS_ASYMMETRIC=true` with the default values; for a prefix, use `{"prefix": "passage: "}` as the inner object. It replaces the collection's `cmetadata`, which this API does not otherwise use.
+
+```sql
+UPDATE langchain_pg_collection
+SET cmetadata = '{"rag_document_embedding": {"input_type": {"input_type": "passage"}}}'
+WHERE name = 'testcollection';  -- your COLLECTION_NAME
+```
+
+The check runs at startup only. During a rolling deploy, stop uploads until the old replicas are gone, since they still embed with the old settings. With `atlas-mongo` nothing is recorded or checked; a warning is logged instead.
 
 ### Embedding Batch Processing
 

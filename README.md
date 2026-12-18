@@ -156,7 +156,7 @@ The following environment variables are required to run the application:
 
 - `RAG_OPENAI_API_KEY`: The API key for OpenAI API Embeddings (if using default settings).
     - Note: `OPENAI_API_KEY` will work but `RAG_OPENAI_API_KEY` will override it in order to not conflict with LibreChat setting.
-- `RAG_OPENAI_BASEURL`: (Optional) The base URL for your OpenAI API Embeddings
+- `RAG_OPENAI_BASEURL`: (Optional) The base URL for your OpenAI API Embeddings. With a custom URL, query embeddings use a separate pool of up to `RAG_THREAD_POOL_SIZE` additional workers (capped at 8) so slow responses leave document operations available.
 - `RAG_OPENAI_PROXY`: (Optional) Proxy for OpenAI API Embeddings
 - `RAG_OPENAI_TIMEOUT`: Read, write and pool timeouts in seconds per attempt. Defaults to `30` when `RAG_OPENAI_BASEURL` or `RAG_OPENAI_CONNECT_TIMEOUT` is set.
 - `RAG_OPENAI_CONNECT_TIMEOUT`: Connection timeout in seconds per attempt. Defaults to `5` when a base URL or timeout is set. Leave both timeouts and the base URL unset to keep LangChain's defaults.

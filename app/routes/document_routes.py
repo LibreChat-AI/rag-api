@@ -536,10 +536,16 @@ async def delete_documents(
 
 
 # Cache query vectors only, never scoped search results. Both cache hits and
-# misses run in the request worker pool so a miss cannot block the event loop.
+# misses run in a worker pool so a miss cannot block the event loop.
 @lru_cache(maxsize=128)
 def get_cached_query_embedding(query: str):
     return vector_store.embedding_function.embed_query(query)
+
+
+async def _embed_query(request: Request, query: str):
+    state = request.app.state
+    pool = getattr(state, "query_embedding_pool", state.thread_pool)
+    return await run_in_executor(pool, get_cached_query_embedding, query)
 
 
 @router.post("/query")
@@ -550,9 +556,7 @@ async def query_embeddings_by_file_id(
     scope = resolve_scope(request, body.entity_id)
 
     try:
-        embedding = await run_in_executor(
-            request.app.state.thread_pool, get_cached_query_embedding, body.query
-        )
+        embedding = await _embed_query(request, body.query)
         query_filter = scope.predicate(file_clause(body.file_id))
 
         if isinstance(vector_store, AsyncPgVector):
@@ -1468,9 +1472,7 @@ async def query_embeddings_by_file_ids(request: Request, body: QueryMultipleBody
     scope = resolve_scope(request, body.entity_id)
     try:
         # Get the embedding of the query text
-        embedding = await run_in_executor(
-            request.app.state.thread_pool, get_cached_query_embedding, body.query
-        )
+        embedding = await _embed_query(request, body.query)
         query_filter = scope.predicate(files_clause(body.file_ids))
 
         # Perform similarity search with the query embedding and filter by the file_ids in metadata

@@ -1,5 +1,6 @@
 # app/config.py
 import os
+import math
 import json
 import boto3
 import logging
@@ -237,6 +238,48 @@ if VECTOR_DB_TYPE == VectorDBType.PGVECTOR:
 ## Embeddings
 
 
+def _openai_embedding_options():
+    import httpx
+    import openai
+
+    def seconds(name, raw, *, allow_zero=False):
+        value = float(raw)
+        if not math.isfinite(value) or value < 0 or (value == 0 and not allow_zero):
+            raise ValueError(f"Invalid duration for {name}: {value}")
+        return value
+
+    options = {"openai_proxy": RAG_OPENAI_PROXY}
+    timeout = get_env_variable("RAG_OPENAI_TIMEOUT")
+    connect = get_env_variable("RAG_OPENAI_CONNECT_TIMEOUT")
+    retries = get_env_variable("RAG_OPENAI_MAX_RETRIES")
+    expiry = get_env_variable("RAG_OPENAI_KEEPALIVE_EXPIRY")
+
+    if RAG_OPENAI_BASEURL or timeout or connect:
+        options["request_timeout"] = httpx.Timeout(
+            seconds("RAG_OPENAI_TIMEOUT", timeout or 30),
+            connect=seconds("RAG_OPENAI_CONNECT_TIMEOUT", connect or 5),
+        )
+    if retries:
+        options["max_retries"] = int(retries)
+        if options["max_retries"] < 0:
+            raise ValueError("RAG_OPENAI_MAX_RETRIES must be non-negative")
+    if expiry:
+        # LangChain rejects openai_proxy when custom HTTP clients are supplied.
+        options["openai_proxy"] = None
+        limits = httpx.Limits(
+            max_connections=openai.DEFAULT_CONNECTION_LIMITS.max_connections,
+            max_keepalive_connections=openai.DEFAULT_CONNECTION_LIMITS.max_keepalive_connections,
+            keepalive_expiry=seconds("RAG_OPENAI_KEEPALIVE_EXPIRY", expiry, allow_zero=True),
+        )
+        options["http_client"] = openai.DefaultHttpxClient(
+            limits=limits, proxy=RAG_OPENAI_PROXY or None
+        )
+        options["http_async_client"] = openai.DefaultAsyncHttpxClient(
+            limits=limits, proxy=RAG_OPENAI_PROXY or None
+        )
+    return options
+
+
 def init_embeddings(provider, model, dimensions=None):
     if provider == EmbeddingsProvider.OPENAI:
         from langchain_openai import OpenAIEmbeddings
@@ -245,9 +288,9 @@ def init_embeddings(provider, model, dimensions=None):
             model=model,
             api_key=RAG_OPENAI_API_KEY,
             openai_api_base=RAG_OPENAI_BASEURL,
-            openai_proxy=RAG_OPENAI_PROXY,
             chunk_size=EMBEDDINGS_CHUNK_SIZE,
             check_embedding_ctx_length=RAG_CHECK_EMBEDDING_CTX_LENGTH,
+            **_openai_embedding_options(),
         )
         if dimensions is not None:
             kwargs["dimensions"] = dimensions

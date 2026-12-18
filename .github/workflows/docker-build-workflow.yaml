@@ -28,6 +28,8 @@ jobs:
       # Check out the repository
       - name: Checkout
         uses: actions/checkout@v4
+        with:
+          persist-credentials: false
 
       # Set up QEMU
       - name: Set up QEMU

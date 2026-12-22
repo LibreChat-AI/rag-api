@@ -63,8 +63,10 @@ the content is still wanted, give it a real owner first:
 SELECT count(*) FROM langchain_pg_embedding WHERE cmetadata->>'user_id' = 'public';
 ```
 
-Deployments that never set `JWT_SECRET` are unaffected: with no key configured
-the read scope is `public` as well, so what was written is what is read.
+Deployments that have never set a signing key are unaffected for as long as that
+stays so: with no key configured the read scope is `public` as well, so what was
+written is what is read. Setting `JWT_SECRET` or `RAG_JWT_SECRET` later ends that;
+see [Turning on `RAG_JWT_SECRET`](#turning-on-rag_jwt_secret).
 
 `atlas-mongo` deployments must add `user_id` to the vector search index first;
 see [Use Atlas MongoDB as Vector Database](#use-atlas-mongodb-as-vector-database).
@@ -109,18 +111,68 @@ still taken at its word, so existing clients keep working, and a deployment
 exposing this API to untrusted callers must authorize entity access upstream or
 set `RAG_JWT_SECRET`.
 
-**Turning on `RAG_JWT_SECRET`.** It is an optional key used only for this API.
-When it is set, only tokens signed with it are accepted, never ones signed with
-`JWT_SECRET`, and the `entities` claim is required to name an entity. Upgrade both
-services first, then set the same new value on this API and on LibreChat, and
-restart both. Until both have it, requests are answered with 401. Do not reuse
-the value of `JWT_SECRET`: tokens signed for other purposes would still be
-accepted.
+### Turning on `RAG_JWT_SECRET`
 
-Set it on both sides. An API that has neither key configured does not
-authenticate requests at all, so setting it only on LibreChat protects nothing.
-The LibreChat Helm charts, for example, do not give this API a `JWT_SECRET` by
-default.
+It is an optional key used only for this API. When it is set, only tokens signed
+with it are accepted, never ones signed with `JWT_SECRET`, and the `entities`
+claim is required to name an entity.
+
+1. Upgrade both services.
+2. If this API ever ran without a signing key, deal with
+   [files owned by `public`](#files-owned-by-public) first.
+3. Set the same new value on this API and on LibreChat. Do not reuse the value of
+   `JWT_SECRET`: tokens signed for other purposes would still be accepted.
+4. Recreate both containers so that they read it. With Docker Compose, run
+   `docker compose up -d --force-recreate`. `docker compose restart` keeps the old
+   environment, and a plain `docker compose up -d` skips a container that only
+   mounts its `.env` file, as the `api` service in LibreChat's
+   `docker-compose.yml` does.
+
+Set it on both sides. While the two disagree on the key, requests are answered
+with 401. An API that has neither key configured does not authenticate requests
+at all, so setting it only on LibreChat protects nothing. The LibreChat Helm
+charts, for example, do not give this API a `JWT_SECRET` by default.
+
+#### Files owned by `public`
+
+An API with no signing key records personal uploads as owned by `public`. This is
+common with LibreChat's Docker Compose files: they pass its `.env` to this API,
+and `JWT_SECRET` is blank in `.env.example`. Files uploaded for an agent are owned
+by the agent and are not affected.
+
+Once either key is set, no caller owns `public`. Searches of those files come back
+empty. **Deleting one leaves its chunks in the database:** `DELETE /documents`
+answers 404 and `GET /ids` does not list the file, which a client can take as
+already deleted, as LibreChat does. List these files before setting the key:
+
+```sql
+SELECT cmetadata->>'file_id' AS file_id, count(*) AS chunks
+FROM langchain_pg_embedding
+WHERE cmetadata->>'user_id' = 'public'
+GROUP BY 1;
+```
+
+No rows means there is nothing to do. Otherwise stop uploads, back up the database
+and choose one:
+
+- **Give each file its owner.** In LibreChat's MongoDB, the `files` collection holds
+  the `user` for each `file_id`. Run this for every file, then set the key straight
+  away: until it is set, the files you changed are not found.
+
+  ```sql
+  UPDATE langchain_pg_embedding
+  SET cmetadata = jsonb_set(cmetadata::jsonb, '{user_id}', '"<user>"')
+  WHERE cmetadata->>'user_id' = 'public' AND cmetadata->>'file_id' = '<file_id>';
+  ```
+
+- **Remove them**, set the key, and upload again the files that are still needed.
+
+  ```sql
+  DELETE FROM langchain_pg_embedding WHERE cmetadata->>'user_id' = 'public';
+  ```
+
+With `atlas-mongo`, check the `user_id` field of the stored documents in the same
+way.
 
 ## Setup
 

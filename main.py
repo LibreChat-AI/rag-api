@@ -38,8 +38,13 @@ async def lifespan(app: FastAPI):
     app.state.thread_pool = ThreadPoolExecutor(
         max_workers=max_workers, thread_name_prefix="rag-worker"
     )
+    # Uploads get their own workers. Parsing and embedding a large file can hold every
+    # worker for minutes, and queries should not have to wait for that.
+    app.state.ingestion_pool = ThreadPoolExecutor(
+        max_workers=max_workers, thread_name_prefix="rag-ingestion"
+    )
     logger.info(
-        f"Initialized thread pool with {max_workers} workers (CPU cores: {os.cpu_count()})"
+        f"Initialized query and ingestion thread pools with {max_workers} workers each (CPU cores: {os.cpu_count()})"
     )
 
     if VECTOR_DB_TYPE == VectorDBType.PGVECTOR:
@@ -58,7 +63,8 @@ async def lifespan(app: FastAPI):
             logger.warning("Failed to close asyncpg pool: %s", e)
 
     # Drain in-flight work before closing backing resources
-    logger.info("Shutting down thread pool")
+    logger.info("Shutting down thread pools")
+    app.state.ingestion_pool.shutdown(wait=True)
     app.state.thread_pool.shutdown(wait=True)
     logger.info("Thread pool shutdown complete")
 

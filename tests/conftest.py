@@ -1,5 +1,9 @@
 # tests/conftest.py
 import os
+import sys
+from concurrent.futures import ThreadPoolExecutor
+
+import pytest
 
 from app.services.vector_store.async_pg_vector import AsyncPgVector
 
@@ -66,3 +70,15 @@ class DummyVectorStore:
     def as_retriever(self):
         # Return self or wrap with a dummy retriever if needed.
         return self
+
+
+@pytest.fixture(autouse=True)
+def ingestion_pool(monkeypatch):
+    """Give the app upload workers; most tests use it without running its lifespan."""
+    main = sys.modules.get("main")
+    if main is None:
+        yield
+        return
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        monkeypatch.setattr(main.app.state, "ingestion_pool", pool, raising=False)
+        yield

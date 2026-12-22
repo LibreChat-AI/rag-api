@@ -1132,7 +1132,7 @@ async def embed_local_file(
         )
         loop = asyncio.get_running_loop()
         data = await loop.run_in_executor(
-            request.app.state.thread_pool, lambda: list(loader.lazy_load())
+            request.app.state.ingestion_pool, lambda: list(loader.lazy_load())
         )
 
         result = await store_data_in_vector_db(
@@ -1140,7 +1140,7 @@ async def embed_local_file(
             document.file_id,
             user_id,
             clean_content=file_ext == "pdf",
-            executor=request.app.state.thread_pool,
+            executor=request.app.state.ingestion_pool,
             route_name="local_embed",
             filename=document.filename,
             content_type=document.file_content_type,
@@ -1238,7 +1238,7 @@ async def embed_file(
             file.filename,
             file.content_type,
             validated_file_path,
-            request.app.state.thread_pool,
+            request.app.state.ingestion_pool,
         )
 
         logger.debug(
@@ -1254,7 +1254,7 @@ async def embed_file(
             file_id=file_id,
             user_id=user_id,
             clean_content=file_ext == "pdf",
-            executor=request.app.state.thread_pool,
+            executor=request.app.state.ingestion_pool,
             route_name="embed",
             filename=file.filename,
             content_type=file.content_type,
@@ -1408,7 +1408,7 @@ async def embed_file_upload(
             uploaded_file.filename,
             uploaded_file.content_type,
             validated_temp_file_path,
-            request.app.state.thread_pool,
+            request.app.state.ingestion_pool,
         )
 
         result = await store_data_in_vector_db(
@@ -1416,7 +1416,7 @@ async def embed_file_upload(
             file_id,
             user_id,
             clean_content=file_ext == "pdf",
-            executor=request.app.state.thread_pool,
+            executor=request.app.state.ingestion_pool,
             route_name="embed_upload",
             filename=uploaded_file.filename,
             content_type=uploaded_file.content_type,
@@ -1545,7 +1545,7 @@ async def extract_text_from_file(
             file.filename,
             file.content_type,
             validated_temp_file_path,
-            request.app.state.thread_pool,
+            request.app.state.ingestion_pool,
             raw_text=True,
         )
 

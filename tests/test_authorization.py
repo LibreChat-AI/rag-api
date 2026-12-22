@@ -225,36 +225,22 @@ def test_query_without_entity_id_cannot_reach_another_owner(attacker_headers):
     assert response.json() == []
 
 
-def test_entity_id_is_still_caller_asserted(attacker_headers):
-    """Known residual, carried deliberately by this release.
+def test_token_without_the_claim_may_name_an_entity_by_default(attacker_headers):
+    """Default behaviour with ``RAG_JWT_SECRET`` unset, kept for older clients.
 
-    ``entity_id`` no longer *replaces* the caller's identity — it widens the
-    owner set, and the caller's own identity always stays in it. But nothing in
-    a token minted today proves the caller may act for the entity it names, so a
-    caller who knows a victim's user id can still name it and reach that owner.
-
-    Closing this requires the token to carry the entity authorization, which is a
-    coordinated change with the callers that mint those tokens. It is tracked
-    separately from this release; see ``README.md``. This test asserts the gap so
-    that closing it is a deliberate edit rather than a silent behaviour change.
+    A token that carries no ``entities`` claim comes from a client that predates
+    it, so the ``entity_id`` it sends is accepted. ``tests/test_entities.py``
+    covers tokens that carry the claim and the mode that requires it.
     """
     response = client.post(
         "/query",
-        json={
-            "query": "anything",
-            "file_id": VICTIM_FILE,
-            "k": 10,
-            "entity_id": VICTIM,
-        },
+        json={"query": "anything", "file_id": AGENT_FILE, "entity_id": AGENT},
         headers=attacker_headers,
     )
 
     assert response.status_code == 200
     contents = [entry[0]["page_content"] for entry in response.json()]
-    assert contents == ["victim secret"], (
-        "entity_id reach changed — if a token now proves entity authorization, "
-        "this test should assert refusal instead"
-    )
+    assert contents == ["agent knowledge"]
 
 
 def test_query_reaches_an_agent_knowledge_base(attacker_headers):

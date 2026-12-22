@@ -56,7 +56,8 @@ POSTGRES_USE_UNIX_SOCKET = (
 )
 POSTGRES_DB = get_env_variable("POSTGRES_DB", "mydatabase")
 POSTGRES_USER = get_env_variable("POSTGRES_USER", "myuser")
-POSTGRES_PASSWORD = get_env_variable("POSTGRES_PASSWORD", "mypassword")
+DEFAULT_POSTGRES_PASSWORD = "mypassword"
+POSTGRES_PASSWORD = get_env_variable("POSTGRES_PASSWORD", DEFAULT_POSTGRES_PASSWORD)
 DB_HOST = get_env_variable("DB_HOST", "db")
 DB_PORT = get_env_variable("DB_PORT", "5432")
 PGVECTOR_CREATE_EXTENSION = get_env_variable(
@@ -173,6 +174,24 @@ else:
 handler = logging.StreamHandler()  # or logging.FileHandler("app.log")
 handler.setFormatter(formatter)
 logger.addHandler(handler)
+
+
+def warn_insecure_settings() -> None:
+    """Point out, once at startup, settings that work but give up protection."""
+    if (
+        VECTOR_DB_TYPE == VectorDBType.PGVECTOR
+        and POSTGRES_PASSWORD == DEFAULT_POSTGRES_PASSWORD
+    ):
+        logger.warning(
+            "The default database password is in use. Set POSTGRES_PASSWORD here "
+            "and on the database."
+        )
+    key = os.getenv("RAG_JWT_SECRET")
+    if key and key.strip() and key == os.getenv("JWT_SECRET"):
+        logger.warning(
+            "RAG_JWT_SECRET equals JWT_SECRET, so other tokens signed with "
+            "JWT_SECRET are still accepted. Give RAG_JWT_SECRET its own value."
+        )
 
 
 class LogMiddleware(BaseHTTPMiddleware):

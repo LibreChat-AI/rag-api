@@ -150,7 +150,7 @@ def test_get_vector_store_defaults_enable_pool_pre_ping():
         factory.get_vector_store("conn", mock_embeddings, "coll", mode="async")
         _, kwargs = MockPG.call_args
         engine_args = kwargs.get("engine_args")
-        assert engine_args == {"pool_pre_ping": True}
+        assert engine_args == {"pool_pre_ping": True, "hide_parameters": True}
 
 
 def test_get_vector_store_can_disable_pool_pre_ping():
@@ -162,7 +162,7 @@ def test_get_vector_store_can_disable_pool_pre_ping():
             "conn", mock_embeddings, "coll", mode="async", pool_pre_ping=False
         )
         _, kwargs = MockPG.call_args
-        assert kwargs.get("engine_args") == {"pool_pre_ping": False}
+        assert kwargs["engine_args"]["pool_pre_ping"] is False
 
 
 def test_get_vector_store_propagates_pool_recycle():
@@ -175,7 +175,8 @@ def test_get_vector_store_propagates_pool_recycle():
         )
         _, kwargs = MockPG.call_args
         engine_args = kwargs.get("engine_args")
-        assert engine_args == {"pool_pre_ping": True, "pool_recycle": 1800}
+        assert engine_args["pool_pre_ping"] is True
+        assert engine_args["pool_recycle"] == 1800
 
     with patch("app.services.vector_store.factory.AsyncPgVector") as MockPG:
         mock_embeddings = MagicMock()

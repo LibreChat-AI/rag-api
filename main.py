@@ -21,6 +21,7 @@ from app.config import (
     LogMiddleware,
     logger,
     vector_store,
+    warn_insecure_settings,
 )
 from app.middleware import security_middleware
 from app.routes import document_routes, pgvector_routes
@@ -31,6 +32,7 @@ from app.services.vector_store.factory import close_vector_store_connections
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     # Startup logic goes here
+    warn_insecure_settings()
     # Create bounded thread pool executor based on CPU cores
     max_workers = min(
         int(os.getenv("RAG_THREAD_POOL_SIZE", str(os.cpu_count()))), 8

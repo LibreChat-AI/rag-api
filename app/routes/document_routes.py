@@ -45,7 +45,13 @@ from app.config import (
     PARALLEL_EXECUTION,
     RAG_DISTANCE_THRESHOLD,
 )
-from app.scope import file_clause, files_clause, resolve_scope
+from app.scope import (
+    PUBLIC_OWNER,
+    authorize_entity,
+    file_clause,
+    files_clause,
+    resolve_scope,
+)
 
 # Warn once at import time if the user set a threshold under Atlas, where
 # the score direction is inverted (Atlas vectorSearchScore: higher = better)
@@ -192,9 +198,10 @@ def calculate_num_batches(total: int, batch_size: int) -> int:
 
 
 def get_user_id(request: Request, entity_id: str = None) -> str:
-    """Extract user ID from request or entity_id."""
+    """The owner an upload is recorded under: the authorized entity, or the caller."""
+    entity_id = authorize_entity(request, entity_id)
     if not hasattr(request.state, "user"):
-        return entity_id if entity_id else "public"
+        return entity_id if entity_id else PUBLIC_OWNER
     else:
         return entity_id if entity_id else request.state.user.get("id")
 
@@ -286,7 +293,7 @@ async def save_upload_file_async(file: UploadFile, temp_file_path: str) -> None:
         )
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail=f"Failed to save the uploaded file. Error: {str(e)}",
+            detail="Failed to save the uploaded file.",
         )
 
 
@@ -304,7 +311,7 @@ def save_upload_file_sync(file: UploadFile, temp_file_path: str) -> None:
         )
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail=f"Failed to save the uploaded file. Error: {str(e)}",
+            detail="Failed to save the uploaded file.",
         )
 
 
@@ -416,7 +423,7 @@ async def get_all_ids(request: Request, entity_id: str = None):
             str(e),
             traceback.format_exc(),
         )
-        raise HTTPException(status_code=500, detail=str(e))
+        raise HTTPException(status_code=500, detail="Failed to list file IDs.")
 
 
 @router.get("/health")
@@ -433,7 +440,7 @@ async def health_check():
             str(e),
             traceback.format_exc(),
         )
-        return {"status": "DOWN", "error": str(e)}, 503
+        return {"status": "DOWN"}, 503
 
 
 @router.get("/documents", response_model=list[DocumentResponse])
@@ -479,7 +486,7 @@ async def get_documents_by_ids(
             str(e),
             traceback.format_exc(),
         )
-        raise HTTPException(status_code=500, detail=str(e))
+        raise HTTPException(status_code=500, detail="Failed to retrieve documents.")
 
 
 @router.delete("/documents")
@@ -532,7 +539,7 @@ async def delete_documents(
             str(e),
             traceback.format_exc(),
         )
-        raise HTTPException(status_code=500, detail=str(e))
+        raise HTTPException(status_code=500, detail="Failed to delete documents.")
 
 
 # Cache query vectors only, never scoped search results. Both cache hits and
@@ -582,13 +589,12 @@ async def query_embeddings_by_file_id(
         raise http_exc
     except Exception as e:
         logger.error(
-            "Error in query embeddings | File ID: %s | Query: %s | Error: %s | Traceback: %s",
+            "Error in query embeddings | File ID: %s | Error: %s | Traceback: %s",
             body.file_id,
-            body.query,
             str(e),
             traceback.format_exc(),
         )
-        raise HTTPException(status_code=500, detail=str(e))
+        raise HTTPException(status_code=500, detail="Failed to query documents.")
 
 
 async def _process_documents_async_pipeline(
@@ -1090,7 +1096,10 @@ async def store_data_in_vector_db(
             str(e),
             traceback.format_exc(),
         )
-        return {"message": "An error occurred while adding documents.", "error": str(e)}
+        return {
+            "message": "An error occurred while adding documents.",
+            "error": "Failed to process/store the file data.",
+        }
 
 
 @router.post("/local/embed")
@@ -1186,7 +1195,7 @@ async def embed_local_file(
         else:
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
-                detail=ERROR_MESSAGES.DEFAULT(e),
+                detail=ERROR_MESSAGES.DEFAULT(),
             )
     finally:
         # Clean up temporary UTF-8 file if it was created for encoding conversion
@@ -1292,7 +1301,7 @@ async def embed_file(
         raise http_exc
     except Exception as e:
         response_status = False
-        response_message = f"Error during file processing: {str(e)}"
+        response_message = "Error during file processing."
         logger.error(
             "Error during file processing | route=embed | user_id=%s | file_id=%s | filename=%s | error=%s | traceback=%s",
             user_id,
@@ -1303,7 +1312,7 @@ async def embed_file(
         )
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail=f"Error during file processing: {str(e)}",
+            detail="Error during file processing.",
         )
     finally:
         await cleanup_temp_file_async(validated_file_path)
@@ -1363,7 +1372,7 @@ async def load_document_context(request: Request, id: str, entity_id: str = None
         )
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail=ERROR_MESSAGES.DEFAULT(e),
+            detail=ERROR_MESSAGES.DEFAULT(),
         )
 
 
@@ -1449,7 +1458,7 @@ async def embed_file_upload(
         )
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail=f"Error during file processing: {str(e)}",
+            detail="Error during file processing.",
         )
     finally:
         await cleanup_temp_file_async(validated_temp_file_path)
@@ -1508,13 +1517,12 @@ async def query_embeddings_by_file_ids(request: Request, body: QueryMultipleBody
         raise http_exc
     except Exception as e:
         logger.error(
-            "Error in query multiple embeddings | File IDs: %s | Query: %s | Error: %s | Traceback: %s",
+            "Error in query multiple embeddings | File IDs: %s | Error: %s | Traceback: %s",
             body.file_ids,
-            body.query,
             str(e),
             traceback.format_exc(),
         )
-        raise HTTPException(status_code=500, detail=str(e))
+        raise HTTPException(status_code=500, detail="Failed to query documents.")
 
 
 @router.post("/text")
@@ -1581,7 +1589,7 @@ async def extract_text_from_file(
         else:
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
-                detail=f"Error during text extraction: {str(e)}",
+                detail="Error during text extraction.",
             )
     finally:
         await cleanup_temp_file_async(validated_temp_file_path)

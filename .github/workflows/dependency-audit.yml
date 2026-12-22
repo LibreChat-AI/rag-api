@@ -1,0 +1,44 @@
+name: Dependency Audit
+
+# Audits every package that the images install, not only the ones named in the
+# requirements files. The weekly run catches advisories published after a merge.
+on:
+  pull_request:
+    paths:
+      - 'requirements*.txt'
+      - '.github/workflows/dependency-audit.yml'
+  schedule:
+    - cron: '0 6 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        requirements: [requirements.txt, requirements.lite.txt]
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v4
+        with:
+          python-version: '3.12'
+
+      - name: Install audit tools
+        run: pip install uv==0.14.0 pip-audit==2.10.1
+
+      - name: Resolve all packages
+        run: uv pip compile ${{ matrix.requirements }} --python-version 3.12 -o resolved.txt
+
+      # Ignored: GHSA-rr9w-vmjp-9cg9 (pillow ImageMath crash). No fixed release exists,
+      # and nothing here uses ImageMath. Remove it once pillow has a fix.
+      - name: Audit
+        run: pip-audit --no-deps --disable-pip -r resolved.txt --ignore-vuln GHSA-rr9w-vmjp-9cg9

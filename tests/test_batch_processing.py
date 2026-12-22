@@ -149,6 +149,34 @@ class TestDocumentChunkOrdering:
         ]
 
 
+class TestDocumentPreparation:
+    def test_request_fields_take_precedence_over_loader_metadata(self):
+        from app.routes.document_routes import _prepare_documents_sync, generate_digest
+
+        loaded = Document(
+            page_content="content",
+            metadata={
+                "source": "report.pdf",
+                "page": 3,
+                "title": "Report",
+                "file_id": "from-loader",
+                "user_id": "from-loader",
+                "digest": "from-loader",
+            },
+        )
+
+        [prepared] = _prepare_documents_sync([loaded], "file-1", "owner-1", False)
+
+        assert prepared.metadata == {
+            "source": "report.pdf",
+            "page": 3,
+            "title": "Report",
+            "file_id": "file-1",
+            "user_id": "owner-1",
+            "digest": generate_digest("content"),
+        }
+
+
 class TestBatchProcessing:
     """Test batch processing functions."""
 

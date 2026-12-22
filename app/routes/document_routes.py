@@ -979,10 +979,11 @@ def _prepare_documents_sync(
         Document(
             page_content=doc.page_content,
             metadata={
+                **(doc.metadata or {}),
+                # Last, so a loader field of the same name cannot replace them.
                 "file_id": file_id,
                 "user_id": user_id,
                 "digest": generate_digest(doc.page_content),
-                **(doc.metadata or {}),
             },
         )
         for doc in documents

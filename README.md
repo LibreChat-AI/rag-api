@@ -63,8 +63,10 @@ the content is still wanted, give it a real owner first:
 SELECT count(*) FROM langchain_pg_embedding WHERE cmetadata->>'user_id' = 'public';
 ```
 
-Deployments that never set `JWT_SECRET` are unaffected: with no key configured
-the read scope is `public` as well, so what was written is what is read.
+Deployments that have never set a signing key are unaffected for as long as that
+stays so: with no key configured the read scope is `public` as well, so what was
+written is what is read. Setting `JWT_SECRET` or `RAG_JWT_SECRET` later ends that;
+see [Turning on `RAG_JWT_SECRET`](#turning-on-rag_jwt_secret).
 
 `atlas-mongo` deployments must add `user_id` to the vector search index first;
 see [Use Atlas MongoDB as Vector Database](#use-atlas-mongodb-as-vector-database).
@@ -90,18 +92,87 @@ LibreChat carries the matching change: it records the owner each embed was made
 under and sends it on delete, with `npm run migrate:embed-owners` to backfill
 files embedded before that.
 
-**`entity_id` is unchanged and still caller-asserted.** Agent knowledge bases are
-owned by an agent id rather than a user id, so a caller reading one names it via
-`entity_id`. That id now *widens* the owner set rather than replacing the
-caller's identity — the caller's own scope always remains — but nothing in a
-token minted today proves the caller may act for the entity it names. A caller
-that knows another owner's id can still name it — on read, to reach that owner's
-chunks, and on the ingestion routes, where `entity_id` is what gets stamped as the
-owner, to write into that owner's namespace. Deployments exposing this API to
-untrusted callers must continue to authorize entity access upstream. Closing this
-requires the token to carry the entity authorization, which is a coordinated
-change with the callers that mint those tokens and is tracked separately from
-this release.
+**The token can bind `entity_id`.** Agent knowledge bases are owned by an agent id
+rather than a user id, so a caller reading one names it via `entity_id`. That id
+*widens* the owner set rather than replacing the caller's identity — the caller's
+own scope always remains. On the ingestion routes it is what gets stamped as the
+owner. A client that signs tokens for this API can list the ids a request may
+name in an `entities` claim, and every route that takes an `entity_id` checks it:
+
+| Token | `RAG_JWT_SECRET` unset (default) | `RAG_JWT_SECRET` set |
+| --- | --- | --- |
+| `entities` names the id | accepted | accepted |
+| `entities` does not name it | 403 | 403 |
+| `entities` is not a list of strings | 403 | 403 |
+| no `entities` claim | accepted | 403 |
+
+The caller's own id is always accepted. By default a token without the claim is
+still taken at its word, so existing clients keep working, and a deployment
+exposing this API to untrusted callers must authorize entity access upstream or
+set `RAG_JWT_SECRET`.
+
+### Turning on `RAG_JWT_SECRET`
+
+It is an optional key used only for this API. When it is set, only tokens signed
+with it are accepted, never ones signed with `JWT_SECRET`, and the `entities`
+claim is required to name an entity.
+
+1. Upgrade both services.
+2. If this API ever ran without a signing key, deal with
+   [files owned by `public`](#files-owned-by-public) first.
+3. Set the same new value on this API and on LibreChat. Do not reuse the value of
+   `JWT_SECRET`: tokens signed for other purposes would still be accepted.
+4. Recreate both containers so that they read it. With Docker Compose, run
+   `docker compose up -d --force-recreate`. `docker compose restart` keeps the old
+   environment, and a plain `docker compose up -d` skips a container that only
+   mounts its `.env` file, as the `api` service in LibreChat's
+   `docker-compose.yml` does.
+
+Set it on both sides. While the two disagree on the key, requests are answered
+with 401. An API that has neither key configured does not authenticate requests
+at all, so setting it only on LibreChat protects nothing. The LibreChat Helm
+charts, for example, do not give this API a `JWT_SECRET` by default.
+
+#### Files owned by `public`
+
+An API with no signing key records personal uploads as owned by `public`. This is
+common with LibreChat's Docker Compose files: they pass its `.env` to this API,
+and `JWT_SECRET` is blank in `.env.example`. Files uploaded for an agent are owned
+by the agent and are not affected.
+
+Once either key is set, no caller owns `public`. Searches of those files come back
+empty. **Deleting one leaves its chunks in the database:** `DELETE /documents`
+answers 404 and `GET /ids` does not list the file, which a client can take as
+already deleted, as LibreChat does. List these files before setting the key:
+
+```sql
+SELECT cmetadata->>'file_id' AS file_id, count(*) AS chunks
+FROM langchain_pg_embedding
+WHERE cmetadata->>'user_id' = 'public'
+GROUP BY 1;
+```
+
+No rows means there is nothing to do. Otherwise stop uploads, back up the database
+and choose one:
+
+- **Give each file its owner.** In LibreChat's MongoDB, the `files` collection holds
+  the `user` for each `file_id`. Run this for every file, then set the key straight
+  away: until it is set, the files you changed are not found.
+
+  ```sql
+  UPDATE langchain_pg_embedding
+  SET cmetadata = jsonb_set(cmetadata::jsonb, '{user_id}', '"<user>"')
+  WHERE cmetadata->>'user_id' = 'public' AND cmetadata->>'file_id' = '<file_id>';
+  ```
+
+- **Remove them**, set the key, and upload again the files that are still needed.
+
+  ```sql
+  DELETE FROM langchain_pg_embedding WHERE cmetadata->>'user_id' = 'public';
+  ```
+
+With `atlas-mongo`, check the `user_id` field of the stored documents in the same
+way.
 
 ## Setup
 
@@ -163,7 +234,7 @@ The following environment variables are required to run the application:
 - `POSTGRES_USE_UNIX_SOCKET`: (Optional) Set to "True" when connecting to the PostgreSQL database server with Unix Socket.
 - `POSTGRES_DB`: (Optional) The name of the PostgreSQL database, used when `VECTOR_DB_TYPE=pgvector`.
 - `POSTGRES_USER`: (Optional) The username for connecting to the PostgreSQL database.
-- `POSTGRES_PASSWORD`: (Optional) The password for connecting to the PostgreSQL database.
+- `POSTGRES_PASSWORD`: (Optional) The password for connecting to the PostgreSQL database. Set your own here and on the database: the default, `mypassword`, is publicly known, and a warning is logged at startup while it is in use.
 - `DB_HOST`: (Optional) The hostname or IP address of the PostgreSQL database server.
 - `DB_PORT`: (Optional) The port number of the PostgreSQL database server.
 - `PGVECTOR_CREATE_EXTENSION`: (Optional) Set to "False" to skip the `CREATE EXTENSION IF NOT EXISTS vector` call on startup. Default is "True". Use this when the `vector` extension is already installed on a managed Postgres (e.g. RDS, Azure Database for PostgreSQL) and the application user is not a superuser.
@@ -177,7 +248,8 @@ The following environment variables are required to run the application:
 - `RAG_PORT`: (Optional) The port number where the API server will run. Defaults to port 8000.
 - `JWT_SECRET`: (Optional) The secret key used for verifying JWT tokens for requests.
   - The secret is only used for verification. This basic approach assumes a signed JWT from elsewhere.
-  - Omit to run API without requiring authentication
+  - Omit this and `RAG_JWT_SECRET` to run API without requiring authentication
+- `RAG_JWT_SECRET`: (Optional) A key used only for this API. When set, it replaces `JWT_SECRET` for verifying tokens, and a token must name an `entity_id` in its `entities` claim to use it. Set the same value on LibreChat. Blank counts as unset.
 
 - `COLLECTION_NAME`: (Optional) The name of the collection in the vector store. Default value is "testcollection".
 - `CHUNK_SIZE`: (Optional) The size of the chunks for text processing. Default value is "1500".

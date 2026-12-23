@@ -142,7 +142,8 @@ def get_vector_store(
     """
     global _mongo_client
 
-    engine_args: dict = {"pool_pre_ping": pool_pre_ping}
+    # hide_parameters keeps chunk text and embeddings out of logged database errors.
+    engine_args: dict = {"pool_pre_ping": pool_pre_ping, "hide_parameters": True}
     if pool_recycle > 0:
         engine_args["pool_recycle"] = pool_recycle
     if schema:

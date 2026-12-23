@@ -6,6 +6,7 @@ from fastapi import Request
 from datetime import datetime, timezone
 from fastapi.responses import JSONResponse
 from app.config import logger
+from app.scope import dedicated_key
 
 
 async def security_middleware(request: Request, call_next):
@@ -15,9 +16,12 @@ async def security_middleware(request: Request, call_next):
     if request.url.path in {"/docs", "/openapi.json", "/health"}:
         return await next_middleware_call()
 
-    jwt_secret = os.getenv("JWT_SECRET")
+    # With a dedicated key configured, JWT_SECRET is never tried as a fallback.
+    jwt_secret = dedicated_key() or os.getenv("JWT_SECRET")
     if not jwt_secret:
-        logger.warn("JWT_SECRET not found in environment variables")
+        logger.warning(
+            "Neither RAG_JWT_SECRET nor JWT_SECRET found in environment variables"
+        )
         return await next_middleware_call()
 
     authorization = request.headers.get("Authorization")
@@ -50,8 +54,6 @@ async def security_middleware(request: Request, call_next):
         logger.info(
             f"Unauthorized request with invalid token to: {request.url.path}, reason: {str(e)}"
         )
-        return JSONResponse(
-            status_code=401, content={"detail": f"Invalid token: {str(e)}"}
-        )
+        return JSONResponse(status_code=401, content={"detail": "Invalid token"})
 
     return await next_middleware_call()

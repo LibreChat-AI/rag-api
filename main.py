@@ -10,6 +10,9 @@ from concurrent.futures import ThreadPoolExecutor
 from starlette.responses import JSONResponse
 
 from app.config import (
+    EMBEDDINGS_PROVIDER,
+    RAG_OPENAI_BASEURL,
+    EmbeddingsProvider,
     VectorDBType,
     debug_mode,
     RAG_HOST,
@@ -48,6 +51,13 @@ async def lifespan(app: FastAPI):
         await PSQLDatabase.get_pool()  # Initialize the pool
         await ensure_vector_indexes()
 
+    # A stalled custom endpoint must not occupy every worker used by /ids
+    # and document deletion. Keep the same concurrency cap for query embeddings.
+    if EMBEDDINGS_PROVIDER == EmbeddingsProvider.OPENAI and RAG_OPENAI_BASEURL:
+        app.state.query_embedding_pool = ThreadPoolExecutor(
+            max_workers=max_workers, thread_name_prefix="rag-query-embedding"
+        )
+
     yield
 
     # Cleanup logic
@@ -61,6 +71,9 @@ async def lifespan(app: FastAPI):
 
     # Drain in-flight work before closing backing resources
     logger.info("Shutting down thread pool")
+    if hasattr(app.state, "query_embedding_pool"):
+        app.state.query_embedding_pool.shutdown(wait=True)
+        del app.state.query_embedding_pool
     app.state.thread_pool.shutdown(wait=True)
     logger.info("Thread pool shutdown complete")
 

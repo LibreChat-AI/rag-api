@@ -58,6 +58,22 @@ class TestMakeUniqueTempPath:
         result = _make_unique_temp_path("user1", malicious_filename)
         assert result is None
 
+    @pytest.mark.parametrize("owner", ["user1", "../other", "{root}/other"])
+    @pytest.mark.parametrize(
+        "filename", ["file.txt", "../file.txt", "{root}/uploads/file.txt"]
+    )
+    def test_temp_files_always_stay_within_upload_dir(
+        self, monkeypatch, tmp_path, owner, filename
+    ):
+        upload_dir = tmp_path / "uploads"
+        monkeypatch.setattr(
+            "app.routes.document_routes.RAG_UPLOAD_DIR", str(upload_dir)
+        )
+        path = _make_unique_temp_path(
+            owner.format(root=tmp_path), filename.format(root=tmp_path)
+        )
+        assert path is None or Path(path).is_relative_to(upload_dir)
+
 
 class TestGenerateDigest:
     """Ensure generate_digest is correct for all inputs."""

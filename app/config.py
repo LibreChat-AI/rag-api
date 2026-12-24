@@ -28,6 +28,7 @@ class EmbeddingsProvider(Enum):
     BEDROCK = "bedrock"
     GOOGLE_GENAI = "google_genai"
     GOOGLE_VERTEXAI = "vertexai"
+    MISTRAL = "mistral"
 
 
 def get_env_variable(
@@ -240,6 +241,8 @@ GOOGLE_KEY = get_env_variable("GOOGLE_KEY", GOOGLE_API_KEY)
 RAG_GOOGLE_API_KEY = get_env_variable("RAG_GOOGLE_API_KEY", GOOGLE_KEY)
 AWS_SESSION_TOKEN = get_env_variable("AWS_SESSION_TOKEN", "")
 GOOGLE_APPLICATION_CREDENTIALS = get_env_variable("GOOGLE_APPLICATION_CREDENTIALS", "")
+MISTRAL_API_KEY = get_env_variable("MISTRAL_API_KEY", "")
+RAG_MISTRAL_API_KEY = get_env_variable("RAG_MISTRAL_API_KEY", MISTRAL_API_KEY)
 env_value = get_env_variable("RAG_CHECK_EMBEDDING_CTX_LENGTH", "True").lower()
 RAG_CHECK_EMBEDDING_CTX_LENGTH = True if env_value == "true" else False
 
@@ -334,6 +337,10 @@ def init_embeddings(provider, model, dimensions=None):
             model_id=model,
             region_name=AWS_DEFAULT_REGION,
         )
+    elif provider == EmbeddingsProvider.MISTRAL:
+        from langchain_mistralai import MistralAIEmbeddings
+
+        return MistralAIEmbeddings(model=model, api_key=RAG_MISTRAL_API_KEY)
     else:
         raise ValueError(f"Unsupported embeddings provider: {provider}")
 
@@ -381,6 +388,8 @@ elif EMBEDDINGS_PROVIDER == EmbeddingsProvider.BEDROCK:
         "EMBEDDINGS_MODEL", "amazon.titan-embed-text-v1"
     )
     AWS_DEFAULT_REGION = get_env_variable("AWS_DEFAULT_REGION", "us-east-1")
+elif EMBEDDINGS_PROVIDER == EmbeddingsProvider.MISTRAL:
+    EMBEDDINGS_MODEL = get_env_variable("EMBEDDINGS_MODEL", "mistral-embed")
 else:
     raise ValueError(f"Unsupported embeddings provider: {EMBEDDINGS_PROVIDER}")
 

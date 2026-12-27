@@ -600,6 +600,13 @@ async def query_embeddings_by_file_id(
         raise HTTPException(status_code=500, detail="Failed to query documents.")
 
 
+def _is_connection_loss(error: BaseException) -> bool:
+    """Whether a write lost its connection, so that it may still land later."""
+    return isinstance(error, ConnectionFailure) or (
+        isinstance(error, DBAPIError) and error.connection_invalidated
+    )
+
+
 async def _process_documents_async_pipeline(
     documents: List[Document],
     file_id: str,
@@ -633,6 +640,7 @@ async def _process_documents_async_pipeline(
     successful_batch_ids = {}
     failure_event = asyncio.Event()
     in_flight_insert_tasks = set()
+    insert_tasks: List[asyncio.Task] = []
     cleanup_needed = False
 
     num_batches = calculate_num_batches(total_chunks, EMBEDDING_BATCH_SIZE)
@@ -699,6 +707,7 @@ async def _process_documents_async_pipeline(
             )
         )
         in_flight_insert_tasks.add(insert_task)
+        insert_tasks.append(insert_task)
         try:
             batch_result_ids = await asyncio.shield(insert_task)
             cleanup_needed = True
@@ -868,6 +877,16 @@ async def _process_documents_async_pipeline(
                     get_process_memory_details(),
                 )
 
+        if isinstance(e, Exception):
+            # A lost connection in any batch decides whether the rollback can be
+            # trusted, so it must reach the caller even if another batch failed first.
+            for insert_task in insert_tasks:
+                if insert_task.cancelled():
+                    continue
+                insert_error = insert_task.exception()
+                if insert_error is not None and _is_connection_loss(insert_error):
+                    raise insert_error from e
+
         # Re-raise the original error
         raise
 
@@ -1012,10 +1031,7 @@ async def _confirm_nothing_stored(
     delete by; there the file must have no rows at all in the owner's scope.
     Any doubt answers ``False``: the caller must then assume vectors may exist.
     """
-    if isinstance(error, ConnectionFailure) or (
-        isinstance(error, DBAPIError) and error.connection_invalidated
-    ):
-        # The connection was lost during a write, which may still land later.
+    if _is_connection_loss(error):
         return False
     try:
         if isinstance(vector_store, AsyncPgVector):

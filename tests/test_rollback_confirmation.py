@@ -133,6 +133,32 @@ def test_doubt_is_never_reported_as_nothing_stored(monkeypatch, store):
     assert "error" not in body
 
 
+@pytest.mark.parametrize("lost_first", [True, False])
+def test_lost_connection_in_a_parallel_batch_is_never_hidden(monkeypatch, lost_first):
+    """The batch that fails first must not decide alone what is reported."""
+
+    class ParallelStore(PgStore):
+        async def aadd_documents(self, documents, ids=None, executor=None, **kwargs):
+            self.inserts += 1
+            first = self.inserts == 1
+            while self.inserts < 2:
+                await asyncio.sleep(0)
+            if not first:
+                await asyncio.sleep(0.05)
+            raise lost_connection() if first == lost_first else ValueError("ordinary")
+
+    store = ParallelStore()
+    monkeypatch.setattr(document_routes, "CHUNK_SIZE", 20)
+    monkeypatch.setattr(document_routes, "CHUNK_OVERLAP", 0)
+    monkeypatch.setattr(document_routes, "PARALLEL_EXECUTION", 2)
+
+    body = embed(monkeypatch, store, text="word " * 40, batch_size=2)
+
+    assert store.inserts == 2
+    assert body["status"] is False
+    assert "error" not in body
+
+
 def test_sync_store_confirms_when_no_rows_remain(monkeypatch):
     store = SyncStore(ValueError("embedding failed"))
     assert embed(monkeypatch, store)["error"] == REFUSED

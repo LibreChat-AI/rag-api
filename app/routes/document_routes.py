@@ -25,6 +25,8 @@ from fastapi import (
 )
 from langchain_core.documents import Document
 from langchain_text_splitters import RecursiveCharacterTextSplitter
+from pymongo.errors import ConnectionFailure
+from sqlalchemy.exc import DBAPIError
 from functools import lru_cache
 
 if TYPE_CHECKING:
@@ -107,6 +109,9 @@ from app.utils.document_loader import (
 from app.utils.health import is_health_ok
 
 router = APIRouter()
+
+# Clients match on this code; LibreChat releases its lock on the file when it sees it.
+EMBEDDING_REFUSED = "RAG_EMBEDDING_REFUSED"
 
 _INGESTION_ATTEMPT_ID_KEY = "_rag_ingestion_attempt_id"
 _INGESTION_ATTEMPT_STARTED_AT_NS_KEY = "_rag_ingestion_attempt_started_at_ns"
@@ -993,6 +998,53 @@ def _prepare_documents_sync(
     ]
 
 
+async def _confirm_nothing_stored(
+    documents: List[Document],
+    file_id: str,
+    user_id: str,
+    error: Exception,
+    executor=None,
+) -> bool:
+    """Whether a failed ingestion provably left no vectors behind.
+
+    Rows are removed by attempt id where the store supports it, so vectors of an
+    earlier ingestion of the same file stay. Other stores have no attempt id to
+    delete by; there the file must have no rows at all in the owner's scope.
+    Any doubt answers ``False``: the caller must then assume vectors may exist.
+    """
+    if isinstance(error, ConnectionFailure) or (
+        isinstance(error, DBAPIError) and error.connection_invalidated
+    ):
+        # The connection was lost during a write, which may still land later.
+        return False
+    try:
+        if isinstance(vector_store, AsyncPgVector):
+            attempt_id = (
+                documents[0].metadata.get(_INGESTION_ATTEMPT_ID_KEY)
+                if documents
+                else None
+            )
+            if attempt_id is None:
+                return False
+            await vector_store.delete_by_metadata(
+                {"file_id": file_id, _INGESTION_ATTEMPT_ID_KEY: attempt_id},
+                executor=executor,
+            )
+            return True
+        remaining = await run_in_executor(
+            executor, vector_store.get_filtered_ids, [file_id], owners=[user_id]
+        )
+        return len(remaining) == 0
+    except Exception as cleanup_error:
+        logger.error(
+            "Could not confirm rollback | user_id=%s | file_id=%s | error=%s",
+            user_id,
+            file_id,
+            cleanup_error,
+        )
+        return False
+
+
 async def store_data_in_vector_db(
     data: Iterable[Document],
     file_id: str,
@@ -1097,6 +1149,9 @@ async def store_data_in_vector_db(
         return {
             "message": "An error occurred while adding documents.",
             "error": "Failed to process/store the file data.",
+            "nothing_stored": await _confirm_nothing_stored(
+                docs, file_id, user_id, e, executor
+            ),
         }
 
 
@@ -1211,6 +1266,7 @@ async def embed_file(
     response_status = True
     response_message = "File processed successfully."
     known_type = None
+    nothing_stored = False
 
     user_id = get_user_id(request, entity_id)
     validated_file_path = _make_unique_temp_path(user_id, file.filename)
@@ -1280,6 +1336,7 @@ async def embed_file(
             response_message = "Failed to process/store the file data."
             if isinstance(result["error"], str):
                 response_message = result["error"]
+                nothing_stored = result.get("nothing_stored") is True
             else:
                 raise HTTPException(
                     status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
@@ -1315,13 +1372,17 @@ async def embed_file(
     finally:
         await cleanup_temp_file_async(validated_file_path)
 
-    return {
+    response = {
         "status": response_status,
         "message": response_message,
         "file_id": file_id,
         "filename": file.filename,
         "known_type": known_type,
     }
+    if nothing_stored:
+        # Lets the client retry or delete the file: this attempt left no vectors.
+        response["error"] = {"code": EMBEDDING_REFUSED, "side_effects": "none"}
+    return response
 
 
 @router.get("/documents/{id}/context")

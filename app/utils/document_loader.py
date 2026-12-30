@@ -41,18 +41,12 @@ def detect_file_encoding(filepath: str) -> str:
         raw = f.read(4096)  # Read a larger sample for better detection
 
     # Check for BOM markers first
-    if raw.startswith(codecs.BOM_UTF16_LE):
-        return "utf-16-le"
-    elif raw.startswith(codecs.BOM_UTF16_BE):
-        return "utf-16-be"
-    elif raw.startswith(codecs.BOM_UTF16):
+    if raw.startswith((codecs.BOM_UTF32_LE, codecs.BOM_UTF32_BE)):
+        return "utf-32"
+    elif raw.startswith((codecs.BOM_UTF16_LE, codecs.BOM_UTF16_BE)):
         return "utf-16"
     elif raw.startswith(codecs.BOM_UTF8):
         return "utf-8-sig"
-    elif raw.startswith(codecs.BOM_UTF32_LE):
-        return "utf-32-le"
-    elif raw.startswith(codecs.BOM_UTF32_BE):
-        return "utf-32-be"
 
     # Use chardet to detect encoding if no BOM is found
     result = chardet.detect(raw)
@@ -121,7 +115,7 @@ def get_loader(
 
                     temp_filepath = temp_file.name
 
-                loader = CSVLoader(temp_filepath)
+                loader = CSVLoader(temp_filepath, encoding="utf-8")
                 loader._temp_filepath = temp_filepath
             except Exception as e:
                 if temp_file and os.path.exists(temp_file.name):

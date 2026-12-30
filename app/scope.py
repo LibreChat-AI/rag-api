@@ -26,6 +26,9 @@ OWNER_METADATA_KEY = "user_id"
 
 ENTITY_CLAIM = "entities"
 
+# What LibreChat 0.8.9 and older put into a token for this API, and nothing else.
+SHORT_FORM_CLAIMS = frozenset({"id", "iat", "exp"})
+
 
 @dataclass(frozen=True)
 class ScopeFilter:
@@ -75,9 +78,10 @@ def authorize_entity(request: Request, entity_id: Optional[str]) -> Optional[str
     and ingestion alike. The answer depends on the token alone, so it says nothing
     about whether the entity or any file exists.
 
-    A token without an ``entities`` claim comes from a client that predates it.
-    It is accepted unless ``RAG_JWT_SECRET`` is set. A claim that is present but
-    is not a list of strings is refused, never read as absent.
+    A token without an ``entities`` claim reaches only its own user's files. The
+    one exception is the short form older clients send, which holds nothing but
+    ``SHORT_FORM_CLAIMS``: it is accepted unless ``RAG_JWT_SECRET`` is set. A claim
+    that is present but is not a list of strings is refused, never read as absent.
     """
     user = getattr(request.state, "user", None)
     if user is None:
@@ -96,7 +100,7 @@ def authorize_entity(request: Request, entity_id: Optional[str]) -> Optional[str
     if has_claim:
         if entity_id not in entities:
             raise _refuse_entity(user, "not named by the token")
-    elif dedicated_key():
+    elif dedicated_key() or not SHORT_FORM_CLAIMS.issuperset(user):
         raise _refuse_entity(user, "token carries no claim")
 
     return entity_id

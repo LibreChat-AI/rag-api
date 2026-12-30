@@ -15,6 +15,11 @@ from langchain_community.vectorstores.pgvector import (
 )
 
 
+# Key in langchain_pg_collection.cmetadata holding the document-side embedding
+# settings the collection's vectors were created with.
+DOCUMENT_EMBEDDING_KEY = "rag_document_embedding"
+
+
 class ExtendedPgVector(PGVector):
     _query_logging_setup = False
 
@@ -185,6 +190,56 @@ class ExtendedPgVector(PGVector):
         if collection is None:
             return None
         return self.EmbeddingStore.collection_id == collection.uuid
+
+    def ensure_document_embedding(self, configured: Dict[str, Any]) -> None:
+        """Refuse to mix vectors created with different document-side settings.
+
+        Mixed vectors raise no error; searches just get worse. The settings are
+        therefore recorded on the collection, and a change is accepted only while
+        it is empty. No record means symmetric, so a collection that predates the
+        record needs no write until asymmetry is turned on.
+        """
+
+        def recorded(collection) -> Dict[str, Any]:
+            # LangChain creates the row with a JSON null, which loads as None.
+            return (collection.cmetadata or {}).get(DOCUMENT_EMBEDDING_KEY) or {}
+
+        with Session(self._bind) as session:
+            collection = self.get_collection(session)
+            if collection is None or recorded(collection) == configured:
+                return
+
+            # Serialize replicas starting together, then look again. FOR NO KEY
+            # UPDATE does not block inserts, whose foreign key check locks the
+            # same row.
+            session.refresh(collection, with_for_update={"key_share": True})
+            current = recorded(collection)
+            if current == configured:
+                return
+
+            has_chunks = (
+                session.query(self.EmbeddingStore.uuid)
+                .filter(self.EmbeddingStore.collection_id == collection.uuid)
+                .first()
+                is not None
+            )
+            if has_chunks:
+                raise RuntimeError(
+                    f"Collection '{self.collection_name}' holds documents embedded "
+                    f"with {current or 'no prefix or input_type'}, but the "
+                    f"configuration is {configured or 'no prefix or input_type'}. "
+                    "Searching a mix of the two silently degrades results. Either "
+                    "restore the previous EMBEDDINGS_* settings, or set "
+                    "COLLECTION_NAME to a new name and upload the files again. See "
+                    "'Changing settings on an existing collection' in the README."
+                )
+
+            metadata = dict(collection.cmetadata or {})
+            metadata.pop(DOCUMENT_EMBEDDING_KEY, None)
+            if configured:
+                metadata[DOCUMENT_EMBEDDING_KEY] = configured
+            collection.cmetadata = metadata
+            session.commit()
 
     def _owner_clause(self, owners: Sequence[str]):
         return self.EmbeddingStore.cmetadata["user_id"].astext.in_(list(owners))

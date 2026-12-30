@@ -104,12 +104,17 @@ name in an `entities` claim, and every route that takes an `entity_id` checks it
 | `entities` names the id | accepted | accepted |
 | `entities` does not name it | 403 | 403 |
 | `entities` is not a list of strings | 403 | 403 |
-| no `entities` claim | accepted | 403 |
+| no `entities` claim, only `id`, `iat` and `exp` | accepted | 403 |
+| no `entities` claim, any other claim | 403 | 403 |
 
-The caller's own id is always accepted. By default a token without the claim is
-still taken at its word, so existing clients keep working, and a deployment
-exposing this API to untrusted callers must authorize entity access upstream or
-set `RAG_JWT_SECRET`.
+The caller's own id is always accepted. A token without the claim reaches only its
+own user's files, unless it has the older short form: `id`, `iat` and `exp`, and
+nothing else. LibreChat 0.8.9 and older sign that form, so they keep working by
+default. A client that puts any other claim into its tokens must also send
+`entities` to name an entity.
+
+A deployment that exposes this API to untrusted callers should set
+`RAG_JWT_SECRET`, which ends the exception for the short form.
 
 ### Turning on `RAG_JWT_SECRET`
 

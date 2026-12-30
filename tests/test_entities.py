@@ -163,8 +163,33 @@ def test_strict_accepts_an_entity_the_token_names(route, strict, reached):
 
 
 @every_route
-def test_default_accepts_a_token_without_the_claim(route, reached):
-    assert send(route).status_code != 403
+def test_default_accepts_the_short_form_of_older_clients(route, reached):
+    """LibreChat 0.8.9 and older sign ``id``, ``iat`` and ``exp``."""
+    assert send(route, iat=int(time.time())).status_code != 403
+    assert len(reached) == 1
+
+
+@every_route
+def test_default_accepts_the_token_of_current_clients(route, reached):
+    """LibreChat 0.9.0 and newer also list the entity the request names."""
+    response = send(route, iat=int(time.time()), entities=[AGENT])
+    assert response.status_code != 403
+    assert len(reached) == 1
+
+
+@every_route
+@pytest.mark.parametrize("claim", ["username", "scope", "sub", "nbf"])
+def test_default_needs_the_claim_next_to_any_other(route, claim, reached):
+    extra = {claim: 0 if claim == "nbf" else "value", "iat": int(time.time())}
+    assert_refused(send(route, **extra), reached)
+    assert send(route, **extra, entities=[AGENT]).status_code != 403
+    assert len(reached) == 1
+
+
+@every_route
+def test_other_claims_leave_the_callers_own_scope_alone(route, reached):
+    response = send(route, id=AGENT, username="value", iat=int(time.time()))
+    assert response.status_code != 403
     assert len(reached) == 1
 
 

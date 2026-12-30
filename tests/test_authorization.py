@@ -225,12 +225,12 @@ def test_query_without_entity_id_cannot_reach_another_owner(attacker_headers):
     assert response.json() == []
 
 
-def test_token_without_the_claim_may_name_an_entity_by_default(attacker_headers):
+def test_short_form_token_may_name_an_entity_by_default(attacker_headers):
     """Default behaviour with ``RAG_JWT_SECRET`` unset, kept for older clients.
 
-    A token that carries no ``entities`` claim comes from a client that predates
-    it, so the ``entity_id`` it sends is accepted. ``tests/test_entities.py``
-    covers tokens that carry the claim and the mode that requires it.
+    Their tokens hold no more than ``id``, ``iat`` and ``exp``, and the
+    ``entity_id`` they send is accepted. ``tests/test_entities.py`` covers every
+    other token and the mode that requires the ``entities`` claim.
     """
     response = client.post(
         "/query",

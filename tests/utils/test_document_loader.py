@@ -1,4 +1,6 @@
+import base64
 import os
+import zlib
 from collections.abc import Iterator
 from unittest.mock import MagicMock, patch
 
@@ -278,3 +280,75 @@ def test_get_loader_raw_text_respects_binary_extensions_over_markdown_mime(
     )
 
     assert type(loader).__name__ == expected_loader_name
+
+
+def _stream(data: bytes, entries: bytes = b"") -> bytes:
+    head = b"<< /Length %d %s >>" % (len(data), entries)
+    return head + b"\nstream\n" + data + b"\nendstream"
+
+
+def _write_pdf(path, content: bytes, image: bytes = None) -> str:
+    """Write a one-page PDF from a content stream object and an optional image."""
+    resources = b"/Font << /F1 5 0 R >>"
+    if image:
+        resources += b" /XObject << /Im0 6 0 R >>"
+    objects = [
+        b"<< /Type /Catalog /Pages 2 0 R >>",
+        b"<< /Type /Pages /Count 1 /Kids [3 0 R] >>",
+        b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] "
+        b"/Resources << %s >> /Contents 4 0 R >>" % resources,
+        content,
+        b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
+    ]
+    if image:
+        objects.append(image)
+
+    pdf = bytearray(b"%PDF-1.7\n")
+    offsets = []
+    for number, body in enumerate(objects, start=1):
+        offsets.append(len(pdf))
+        pdf += b"%d 0 obj\n" % number + body + b"\nendobj\n"
+    xref = len(pdf)
+    size = len(objects) + 1
+    pdf += b"xref\n0 %d\n0000000000 65535 f \n" % size
+    pdf += b"".join(b"%010d 00000 n \n" % offset for offset in offsets)
+    pdf += b"trailer\n<< /Size %d /Root 1 0 R >>\n" % size
+    pdf += b"startxref\n%d\n%%%%EOF\n" % xref
+    path.write_bytes(bytes(pdf))
+    return str(path)
+
+
+PAGE_CONTENT = b"BT /F1 12 Tf 72 720 Td (Quarterly report) Tj ET"
+
+
+@pytest.mark.parametrize(
+    "filters, data",
+    [
+        (b"/Fl", zlib.compress(PAGE_CONTENT)),
+        (b"[/A85 /Fl]", base64.a85encode(zlib.compress(PAGE_CONTENT)) + b"~>"),
+    ],
+    ids=["Fl", "A85-Fl"],
+)
+def test_pdf_loader_reads_abbreviated_filter_names(tmp_path, filters, data):
+    """pypdf 7 raises on these by default; uploads that loaded before must still load."""
+    path = _write_pdf(tmp_path / "short.pdf", _stream(data, b"/Filter " + filters))
+
+    loader, _, _ = get_loader("short.pdf", "application/pdf", path)
+
+    assert [doc.page_content for doc in loader.load()] == ["Quarterly report"]
+
+
+def test_pdf_loader_image_without_filter_falls_back_to_text(tmp_path):
+    """The fallback depends on pypdf raising KeyError("/Filter") for such an image."""
+    from app.utils.document_loader import SafePyPDFLoader
+
+    image = _stream(
+        b"\x00",
+        b"/Type /XObject /Subtype /Image /Width 1 /Height 1 "
+        b"/ColorSpace /DeviceGray /BitsPerComponent 8",
+    )
+    path = _write_pdf(tmp_path / "nofilter.pdf", _stream(PAGE_CONTENT), image)
+
+    docs = SafePyPDFLoader(path, extract_images=True).load()
+
+    assert [doc.page_content for doc in docs] == ["Quarterly report"]

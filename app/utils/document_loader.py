@@ -6,6 +6,7 @@ import tempfile
 
 from typing import Iterator, List, Optional
 import chardet
+import pypdf.filters
 
 from langchain_core.documents import Document
 
@@ -30,6 +31,22 @@ from langchain_community.document_loaders import (
 _BINARY_FILE_EXTENSIONS = frozenset(
     {"pdf", "doc", "docx", "xls", "xlsx", "ppt", "pptx", "epub"}
 )
+
+
+def _allow_abbreviated_filter_name(
+    filter_name: str, old_name: str, new_name: str
+) -> None:
+    """Keep reading streams that name a filter ``/Fl``, ``/A85``, ``/LZW`` and so on.
+
+    The PDF standard allows these short names only for inline images, but some
+    generators use them elsewhere. pypdf 6 read such files; pypdf 7 raises
+    ``DeprecationError``, even for text extraction. Its decoders still accept both
+    spellings, so replacing the check is enough.
+    ref.: https://github.com/py-pdf/pypdf/issues/4371
+    """
+
+
+pypdf.filters._deprecate_inline_image_filters = _allow_abbreviated_filter_name
 
 
 def detect_file_encoding(filepath: str) -> str:

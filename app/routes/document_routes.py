@@ -1635,6 +1635,25 @@ async def extract_text_from_file(
         # Extract text content from loaded documents
         text_content = extract_text_from_documents(data, file_ext)
 
+        if not text_content:
+            file_size = os.path.getsize(validated_temp_file_path)
+            if file_size > 0:
+                # A non-empty file that yields no text means extraction
+                # failed (e.g. the loader could not decode the file and
+                # yielded an empty document) rather than the file genuinely
+                # being empty. Surface the failure instead of reporting
+                # success with an empty body the client cannot use.
+                logger.warning(
+                    "Text extraction produced no text for a non-empty file"
+                    " | File: %s | Size: %d",
+                    file.filename,
+                    file_size,
+                )
+                raise HTTPException(
+                    status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                    detail="No extractable text could be read from the uploaded file.",
+                )
+
         return {
             "text": text_content,
             "file_id": file_id,

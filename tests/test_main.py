@@ -363,3 +363,71 @@ def test_extract_text_from_file(tmp_path, auth_headers):
     assert json_data["file_id"] == "test_text_123"
     assert json_data["filename"] == "test_text_extraction.txt"
     assert json_data["known_type"] is True  # text files are known types
+
+
+def _post_text_file(tmp_path, auth_headers, filename="test.txt", content=b"some bytes"):
+    test_file = tmp_path / filename
+    test_file.write_bytes(content)
+    with test_file.open("rb") as f:
+        return client.post(
+            "/text",
+            data={"file_id": "test_text_422", "entity_id": "testuser"},
+            files={"file": (filename, f, "text/plain")},
+            headers=auth_headers,
+        )
+
+
+def test_extract_text_from_file_empty_page_content_returns_422(
+    tmp_path, auth_headers, monkeypatch
+):
+    """A non-empty TXT whose loader yields an empty document is a failed
+    extraction (e.g. decoding failed), not a successful empty result."""
+
+    async def stub_load_file_content(*args, **kwargs):
+        return [Document(page_content="")], True, "txt"
+
+    monkeypatch.setattr(document_routes, "load_file_content", stub_load_file_content)
+
+    response = _post_text_file(tmp_path, auth_headers, content=b"\xff\xfe invalid")
+    assert response.status_code == 422, f"Response: {response.text}"
+    assert "detail" in response.json()
+
+
+def test_extract_text_from_file_no_documents_returns_422(
+    tmp_path, auth_headers, monkeypatch
+):
+    """A non-empty upload that loads zero documents must not return 200."""
+
+    async def stub_load_file_content(*args, **kwargs):
+        return [], True, "txt"
+
+    monkeypatch.setattr(document_routes, "load_file_content", stub_load_file_content)
+
+    response = _post_text_file(tmp_path, auth_headers)
+    assert response.status_code == 422, f"Response: {response.text}"
+
+
+def test_extract_text_from_file_stubbed_content_still_succeeds(
+    tmp_path, auth_headers, monkeypatch
+):
+    """Control: a stubbed loader that yields real text still returns 200."""
+
+    async def stub_load_file_content(*args, **kwargs):
+        return [Document(page_content="decoded text")], True, "txt"
+
+    monkeypatch.setattr(document_routes, "load_file_content", stub_load_file_content)
+
+    response = _post_text_file(tmp_path, auth_headers)
+    assert response.status_code == 200, f"Response: {response.text}"
+    assert response.json()["text"] == "decoded text"
+
+
+def test_extract_text_from_file_genuinely_empty_file_returns_200(
+    tmp_path, auth_headers
+):
+    """An intentionally empty (0-byte) file is not an extraction failure."""
+    response = _post_text_file(
+        tmp_path, auth_headers, filename="empty.txt", content=b""
+    )
+    assert response.status_code == 200, f"Response: {response.text}"
+    assert response.json()["text"] == ""

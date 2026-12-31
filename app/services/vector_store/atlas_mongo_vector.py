@@ -100,7 +100,8 @@ class AtlasMongoVector(MongoDBAtlasVectorSearch):
                     "user_id": doc["user_id"],
                     "digest": doc["digest"],
                     "source": doc["source"],
-                    "page": int(doc.get("page", 0)),
+                    # Only paged formats store it, and page 0 is a real page
+                    **({"page": int(doc["page"])} if "page" in doc else {}),
                 },
             )
             for doc in self._collection.find(self._file_scope_clause(wanted, allowed))

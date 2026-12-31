@@ -5,6 +5,7 @@ from collections.abc import Iterator
 from unittest.mock import MagicMock, patch
 
 import pytest
+from pypdf import PdfWriter
 
 from app.utils.document_loader import get_loader, clean_text, process_documents
 from langchain_community.document_loaders import (
@@ -36,16 +37,20 @@ def test_get_loader_text(tmp_path):
 def test_process_documents():
     docs = [
         Document(
-            page_content="Page 1 content", metadata={"source": "dummy.txt", "page": 1}
+            page_content="Page 1 content", metadata={"source": "dummy.pdf", "page": 0}
         ),
         Document(
-            page_content="Page 2 content", metadata={"source": "dummy.txt", "page": 2}
+            page_content="Page 2 content", metadata={"source": "dummy.pdf", "page": 1}
         ),
     ]
-    processed = process_documents(docs)
-    assert "dummy.txt" in processed
-    assert "# PAGE 1" in processed
-    assert "# PAGE 2" in processed
+    assert process_documents(docs) == (
+        "dummy.pdf\n\n# PAGE 1\n\nPage 1 content\n# PAGE 2\n\nPage 2 content"
+    )
+
+
+def test_process_documents_without_pages_has_no_page_header():
+    docs = [Document(page_content="plain", metadata={"source": "dummy.txt"})]
+    assert process_documents(docs) == "dummy.txt\nplain"
 
 
 def test_safe_pdf_loader_class():
@@ -352,3 +357,18 @@ def test_pdf_loader_image_without_filter_falls_back_to_text(tmp_path):
     docs = SafePyPDFLoader(path, extract_images=True).load()
 
     assert [doc.page_content for doc in docs] == ["Quarterly report"]
+
+
+def test_process_documents_numbers_pdf_pages_as_a_reader_does(tmp_path):
+    writer = PdfWriter()
+    for text in (b"Cover", b"Budget"):
+        content = _stream(b"BT /F1 12 Tf 72 720 Td (%s) Tj ET" % text)
+        writer.append(_write_pdf(tmp_path / "page.pdf", content))
+    path = tmp_path / "report.pdf"
+    writer.write(str(path))
+
+    loader, _, _ = get_loader("report.pdf", "application/pdf", path.as_posix())
+
+    assert process_documents(loader.load()) == (
+        "report.pdf\n\n# PAGE 1\n\nCover\n# PAGE 2\n\nBudget"
+    )

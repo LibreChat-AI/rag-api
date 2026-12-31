@@ -1,8 +1,11 @@
 # app/models.py
 import hashlib
 from enum import Enum
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from typing import Optional, List
+
+# Upper bound for `k`, the number of chunks one query may return.
+MAX_QUERY_RESULTS = 1000
 
 
 class DocumentResponse(BaseModel):
@@ -29,7 +32,7 @@ class StoreDocument(BaseModel):
 class QueryRequestBody(BaseModel):
     query: str
     file_id: str
-    k: int = 4
+    k: int = Field(default=4, ge=1, le=MAX_QUERY_RESULTS)
     entity_id: Optional[str] = None
 
 
@@ -41,5 +44,5 @@ class CleanupMethod(str, Enum):
 class QueryMultipleBody(BaseModel):
     query: str
     file_ids: List[str]
-    k: int = 4
+    k: int = Field(default=4, ge=1, le=MAX_QUERY_RESULTS)
     entity_id: Optional[str] = None

@@ -1,4 +1,5 @@
 .git
+**/.env*
 .venv
 __pycache__
 uploads/

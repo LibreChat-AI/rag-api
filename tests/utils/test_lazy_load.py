@@ -17,7 +17,11 @@ from collections.abc import Iterator
 import pytest
 from langchain_core.documents import Document
 
-from app.utils.document_loader import get_loader, SafePyPDFLoader
+from app.utils.document_loader import (
+    cleanup_temp_encoding_file,
+    get_loader,
+    SafePyPDFLoader,
+)
 
 # ---------------------------------------------------------------------------
 # Environment checks — these deps aren't guaranteed in every CI runner
@@ -421,6 +425,22 @@ def test_safe_pdf_loader_load_delegates_to_lazy_load(tmp_path):
 # ---------------------------------------------------------------------------
 # CSV with non-UTF-8 encoding
 # ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "encoding", ["utf-8", "utf-16-le", "utf-16-be", "utf-32-le", "utf-32-be"]
+)
+def test_lazy_load_csv_with_bom(tmp_path, encoding):
+    csv_path = tmp_path / "cities.csv"
+    csv_path.write_bytes("\ufeffname,city\r\nZoë,東京\r\n".encode(encoding))
+
+    loader, _, _ = get_loader(csv_path.name, "text/csv", str(csv_path))
+    try:
+        assert [doc.page_content for doc in loader.lazy_load()] == [
+            "name: Zoë\ncity: 東京"
+        ]
+    finally:
+        cleanup_temp_encoding_file(loader)
 
 
 def test_lazy_load_csv_non_utf8(tmp_path):

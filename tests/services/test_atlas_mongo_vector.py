@@ -172,3 +172,16 @@ def test_vector_search_sends_the_owner_clause_as_a_pre_filter(store, monkeypatch
             {"user_id": {"$in": [ATTACKER]}},
         ]
     }
+
+
+def test_get_documents_by_ids_returns_a_page_only_when_one_is_stored(store):
+    """Text files store no page; page 0 would label them as a PDF's first page."""
+    text_chunk = _chunk("file-text", VICTIM, "plain text")
+    del text_chunk["page"]
+    store._collection.documents.append(text_chunk)
+
+    [text_file] = store.get_documents_by_ids(["file-text"], owners=[VICTIM])
+    [pdf_file] = store.get_documents_by_ids(["file-victim"], owners=[VICTIM])
+
+    assert "page" not in text_file.metadata
+    assert pdf_file.metadata["page"] == 0

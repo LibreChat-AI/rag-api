@@ -247,8 +247,9 @@ def process_documents(documents: List[Document]) -> str:
 
     for doc in documents:
         current_page = doc.metadata.get("page")
-        if current_page and current_page != last_page:
-            processed_text += f"\n# PAGE {doc.metadata['page']}\n\n"
+        if current_page is not None and current_page != last_page:
+            # The PDF loader counts pages from 0
+            processed_text += f"\n# PAGE {current_page + 1}\n\n"
             last_page = current_page
 
         new_content = doc.page_content

@@ -122,6 +122,25 @@ async def test_blocking_stages_leave_event_loop_responsive(query_context, stage)
     assert result == query_context.hits
 
 
+async def test_stalled_embeddings_leave_document_workers_available(query_context):
+    state = query_context.request.app.state
+    started, finished = asyncio.Event(), asyncio.Event()
+    release = threading.Event()
+    loop = asyncio.get_running_loop()
+    _block_stage(query_context, "embedding", loop, started, release, finished)
+    state.query_embedding_pool = state.thread_pool
+    with ThreadPoolExecutor(max_workers=1, thread_name_prefix="query-test") as pool:
+        state.thread_pool = pool
+        task = asyncio.create_task(query_context.query())
+        try:
+            await asyncio.wait_for(started.wait(), timeout=2)
+            await asyncio.wait_for(loop.run_in_executor(state.thread_pool, int), 2)
+            assert not task.done()
+        finally:
+            release.set()
+            await asyncio.wait_for(task, timeout=2)
+
+
 async def test_concurrent_queries_share_the_configured_worker_limit(query_context):
     loop = asyncio.get_running_loop()
     saturated = asyncio.Event()

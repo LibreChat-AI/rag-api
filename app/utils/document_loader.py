@@ -265,11 +265,9 @@ class SafePyPDFLoader:
     A wrapper around PyPDFLoader that handles image extraction failures gracefully.
     Falls back to text-only extraction when image extraction fails.
 
-    This is a workaround for issues with PyPDFLoader that can occur when extracting images
-    from PDFs, which can lead to KeyError exceptions if the PDF is malformed or has unsupported
-    image formats. This class attempts to load the PDF with image extraction enabled, and if it
-    fails due to a KeyError related to image filters, it falls back to loading the PDF
-    without image extraction.
+    When ``extract_images`` is enabled, runtime image-extraction errors (such as a
+    missing OCR dependency or a malformed/unsupported embedded image) are caught so
+    the PDF's text still loads, while real faults in the PDF itself keep raising.
     ref.: https://github.com/langchain-ai/langchain/issues/26652
     """
 
@@ -287,16 +285,56 @@ class SafePyPDFLoader:
             yield from loader.lazy_load()
             return
 
-        # extract_images=True: must collect eagerly so that a mid-stream
-        # KeyError doesn't leave already-yielded pages duplicated by the
-        # fallback (yield from + try/except would deliver partial + full).
+        from langchain_community.document_loaders.parsers.pdf import PyPDFParser
+
+        warned = False
+
+        def _warn_image_fallback(exc: Exception) -> None:
+            nonlocal warned
+            if not warned:
+                warned = True
+                logger.warning(
+                    "PDF image extraction failed (%s); continuing with text-only extraction.",
+                    type(exc).__name__,
+                )
+
+        parser = getattr(loader, "parser", None)
+        if isinstance(parser, PyPDFParser):
+            extract_images = parser.extract_images_from_page
+
+            def _safe_extract_images(page) -> str:
+                if not parser.images_parser:
+                    return ""
+                try:
+                    resources = page.get("/Resources")
+                    if hasattr(resources, "get_object"):
+                        resources = resources.get_object()
+                    if not isinstance(resources, dict) or "/XObject" not in resources:
+                        return ""
+                    return extract_images(page)
+                except MemoryError:
+                    raise
+                except ImportError as exc:
+                    _warn_image_fallback(exc)
+                    parser.images_parser = None
+                    return ""
+                except Exception as exc:
+                    _warn_image_fallback(exc)
+                    return ""
+
+            parser.extract_images_from_page = _safe_extract_images
+
+        # extract_images=True: collect eagerly so that a mid-stream fallback
+        # cannot leave already-yielded pages duplicated.
         try:
             pages = list(loader.lazy_load())
-        except KeyError as e:
-            if "/Filter" in str(e):
-                logger.warning(
-                    f"PDF image extraction failed for {self.filepath}, falling back to text-only: {e}"
-                )
+        except ImportError as exc:
+            _warn_image_fallback(exc)
+            fallback_loader = PyPDFLoader(self.filepath, extract_images=False)
+            pages = list(fallback_loader.lazy_load())
+        except KeyError as exc:
+            if "/Filter" in str(exc):
+                _warn_image_fallback(exc)
                 fallback_loader = PyPDFLoader(self.filepath, extract_images=False)
                 pages = list(fallback_loader.lazy_load())
             else:

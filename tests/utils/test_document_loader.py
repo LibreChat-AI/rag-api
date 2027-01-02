@@ -1,10 +1,14 @@
 import base64
+import io
+import logging
 import os
+import sys
 import zlib
 from collections.abc import Iterator
 from unittest.mock import MagicMock, patch
 
 import pytest
+from PIL import Image, ImageDraw, ImageFont
 
 from app.utils.document_loader import get_loader, clean_text, process_documents
 from langchain_community.document_loaders import (
@@ -338,6 +342,22 @@ def test_pdf_loader_reads_abbreviated_filter_names(tmp_path, filters, data):
     assert [doc.page_content for doc in loader.load()] == ["Quarterly report"]
 
 
+def _jpeg_image_object(text: str) -> bytes:
+    """Build a PDF JPEG image XObject containing clear dark text on white."""
+    img = Image.new("RGB", (640, 160), color=(255, 255, 255))
+    draw = ImageDraw.Draw(img)
+    font = ImageFont.load_default(size=48)
+    draw.text((40, 50), text, fill=(0, 0, 0), font=font)
+    buf = io.BytesIO()
+    img.save(buf, format="JPEG", quality=95)
+    w, h = img.size
+    return _stream(
+        buf.getvalue(),
+        b"/Type /XObject /Subtype /Image /Width %d /Height %d "
+        b"/ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode" % (w, h),
+    )
+
+
 def test_pdf_loader_image_without_filter_falls_back_to_text(tmp_path):
     """The fallback depends on pypdf raising KeyError("/Filter") for such an image."""
     from app.utils.document_loader import SafePyPDFLoader
@@ -352,3 +372,55 @@ def test_pdf_loader_image_without_filter_falls_back_to_text(tmp_path):
     docs = SafePyPDFLoader(path, extract_images=True).load()
 
     assert [doc.page_content for doc in docs] == ["Quarterly report"]
+
+
+def test_pdf_loader_extracts_text_from_embedded_image(tmp_path):
+    """With extract_images=True, readable text inside a PDF picture is extracted."""
+    from app.utils.document_loader import SafePyPDFLoader
+
+    content = PAGE_CONTENT + b"\nq 320 0 0 80 72 560 cm /Im0 Do Q"
+    image = _jpeg_image_object("INVOICE TOTAL 4820")
+    path = _write_pdf(tmp_path / "with_image.pdf", _stream(content), image)
+
+    docs = SafePyPDFLoader(path, extract_images=True).load()
+
+    assert len(docs) == 1
+    assert "Quarterly report" in docs[0].page_content
+    assert "INVOICE" in docs[0].page_content
+    assert "4820" in docs[0].page_content
+
+
+@pytest.mark.parametrize("failure_mode", ["missing-package", "broken-image"])
+def test_pdf_loader_falls_back_to_text_when_image_extraction_fails(
+    tmp_path, monkeypatch, caplog, failure_mode
+):
+    """Runtime image extraction failures must still return PDF text with one clean log line."""
+    from app.utils.document_loader import SafePyPDFLoader
+
+    if failure_mode == "missing-package":
+        image = _jpeg_image_object("INVOICE TOTAL 4820")
+        monkeypatch.setitem(sys.modules, "rapidocr", None)
+    else:
+        image = _stream(
+            b"not-a-valid-jpeg",
+            b"/Type /XObject /Subtype /Image /Width 10 /Height 10 "
+            b"/ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode",
+        )
+
+    filename = "secret-payroll-2027.pdf"
+    path = _write_pdf(tmp_path / filename, _stream(PAGE_CONTENT), image)
+
+    with caplog.at_level(logging.WARNING):
+        docs = SafePyPDFLoader(path, extract_images=True).load()
+
+    assert [doc.page_content for doc in docs] == ["Quarterly report"]
+    warnings = [
+        record.getMessage()
+        for record in caplog.records
+        if record.levelno >= logging.WARNING
+    ]
+    assert len(warnings) == 1
+    assert filename not in warnings[0]
+    assert str(tmp_path) not in warnings[0]
+    assert "Quarterly report" not in warnings[0]
+    assert "not-a-valid-jpeg" not in warnings[0]
